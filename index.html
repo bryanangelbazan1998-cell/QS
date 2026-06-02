@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>¡Qué será!</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            background-color: #2d3436;
+            color: #f5f6fa;
+            text-align: center;
+            padding: 20px;
+            margin: 0;
+        }
+        .container {
+            max-width: 400px;
+            margin: 30px auto;
+            background: #353b48;
+            padding: 30px;
+            border-radius: 15px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3);
+        }
+        .screen { display: none; }
+        .active { display: block; }
+        .word { font-size: 2.5rem; font-weight: bold; margin: 50px 0; color: #6c5ce7; min-height: 60px; }
+        
+        .btn {
+            padding: 15px;
+            font-size: 1.1rem;
+            width: 100%;
+            margin: 8px 0;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: opacity 0.2s;
+        }
+        .btn:active { opacity: 0.8; }
+        
+        .btn-start { background: #6c5ce7; color: white; }
+        .btn-category { background: #4b5563; color: white; border: 2px solid transparent; }
+        .btn-category.selected { background: #2563eb; border-color: #3b82f6; }
+        
+        .category-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin: 20px 0;
+        }
+        .btn-mix { grid-column: span 2; background: #f59e0b; }
+        
+        .info-txt { font-size: 0.9rem; color: #a4b0be; margin-top: 15px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div id="s-start" class="screen active">
+        <h1>¡Qué será!</h1>
+        <p>Selecciona una categoría antes de comenzar:</p>
+        
+        <div class="category-grid">
+            <button class="btn btn-category selected" onclick="selectCategory('frutas', this)">🍎 Frutas</button>
+            <button class="btn btn-category" onclick="selectCategory('animales', this)">🦁 Animales</button>
+            <button class="btn btn-category" onclick="selectCategory('superheroes', this)">🦸 Héroes</button>
+            <button class="btn btn-category" onclick="selectCategory('deportes', this)">⚽ Deportes</button>
+            <button class="btn btn-category btn-mix" onclick="selectCategory('mezcla', this)">🎲 Mezcla de Todo</button>
+        </div>
+
+        <p class="info-txt">⏱️ Tienes 15 segundos por palabra.</p>
+        <button class="btn btn-start" onclick="requestOrientationPermission()">Empezar Juego</button>
+    </div>
+
+    <div id="s-game" class="screen">
+        <div>⏱️ Palabra: <span id="w-timer">15</span>s | Turno: <span id="t-timer">60</span>s</div>
+        <div id="word-box" class="word">Cargando...</div>
+        <p class="info-txt">🔄 Inclina hacia ARRIBA para Bien<br>🔄 Inclina hacia ABAJO para Mal/Pasar</p>
+    </div>
+
+    <div id="s-end" class="screen">
+        <h1>🏆 Fin del Turno</h1>
+        <h2>Puntaje Total: <span id="total-score">0</span> pts</h2>
+        <button class="btn btn-start" onclick="location.reload()">Jugar otra vez</button>
+    </div>
+</div>
+
+<script>
+    const categories = {
+        frutas: ["Manzana", "Plátano", "Fresa", "Sandía", "Mango", "Piña", "Limón", "Uva", "Naranja", "Kiwi"],
+        animales: ["León", "Gato enfadado", "Perro jugando", "Dinosaurio", "Tiburón", "Águila", "Mono", "Serpiente", "Elefante", "Canguro"],
+        superheroes: ["Spider-Man", "Batman", "Iron Man", "Superman", "Thor", "Hulk", "Capitán América", "Wonder Woman", "Flash", "Wolverine"],
+        deportes: ["Fútbol", "Baloncesto", "Tenis", "Natación", "Boxeo", "Ciclismo", "Voleibol", "Atletismo", "Gimnasia", "Patinaje"]
+    };
+
+    let selectedCategory = "frutas"; 
+    let gameWords = [];
+    let index = 0, score = 0, tTimer, wTimer;
+    let tLeft = 60, wLeft = 15, wElapsed = 0;
+    
+    let gameActive = false;
+    let canRotateAction = true; 
+
+    function selectCategory(categoryName, element) {
+        selectedCategory = categoryName;
+        document.querySelectorAll('.btn-category').forEach(btn => btn.classList.remove('selected'));
+        element.classList.add('selected');
+    }
+
+    function requestOrientationPermission() {
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            DeviceOrientationEvent.requestPermission()
+                .then(permissionState => {
+                    if (permissionState === 'granted') {
+                        initGyroscope();
+                    }
+                    start();
+                })
+                .catch(err => {
+                    alert("Para jugar solo con movimientos, necesitas activar los permisos de orientación física en tu celular.");
+                    start();
+                });
+        } else {
+            initGyroscope();
+            start();
+        }
+    }
+
+    // Control absoluto por Giroscopio
+    function initGyroscope() {
+        window.addEventListener('deviceorientation', (event) => {
+            if (!gameActive || !canRotateAction) return;
+
+            let gamma = event.gamma; // Inclinación adelante/atrás (con pantalla en horizontal apuntando afuera)
+            let beta = event.beta;   // Orientación del frente del dispositivo
+
+            // Valida el formato de juego en la frente de forma horizontal (Landscape)
+            if (beta > 50 && beta < 130) { 
+                if (gamma > 35) { 
+                    // Girar hacia ARRIBA = Acción de Bien (Acierto)
+                    canRotateAction = false;
+                    action('up');
+                    setTimeout(() => { canRotateAction = true; }, 1200); 
+                } else if (gamma < -35) { 
+                    // Girar hacia ABAJO = Acción de Mal (Pasar)
+                    canRotateAction = false;
+                    action('down');
+                    setTimeout(() => { canRotateAction = true; }, 1200);
+                }
+            }
+        });
+    }
+
+    function shuffle(array) {
+        for (let i = array.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [array[i], array[array[j]]] = [array[j], array[i]];
+        }
+        return array;
+    }
+
+    function start() {
+        if (selectedCategory === 'mezcla') {
+            gameWords = [...categories.frutas, ...categories.animales, ...categories.superheroes, ...categories.deportes];
+        } else {
+            gameWords = [...categories[selectedCategory]];
+        }
+
+        shuffle(gameWords);
+
+        document.getElementById('s-start').classList.remove('active');
+        document.getElementById('s-game').classList.add('active');
+
+        index = 0;
+        score = 0;
+        tLeft = 60;
+        gameActive = true;
+
+        showWord();
+        startTurnTimers();
+    }
+
+    function showWord() {
+        if (index >= gameWords.length) {
+            endGame();
+            return;
+        }
+
+        document.getElementById('word-box').innerText = gameWords[index];
+        wLeft = 15;
+        wElapsed = 0;
+        document.getElementById('w-timer').innerText = wLeft;
+    }
+
+    function startTurnTimers() {
+        tTimer = setInterval(() => {
+            tLeft--;
+            document.getElementById('t-timer').innerText = tLeft;
+            if (tLeft <= 0) {
+                endGame();
+            }
+        }, 1000);
+
+        wTimer = setInterval(() => {
+            if (!gameActive) return;
+            wLeft--;
+            wElapsed++;
+            document.getElementById('w-timer').innerText = wLeft;
+
+            if (wLeft <= 0) {
+                index++;
+                showWord();
+            }
+        }, 1000);
+    }
+
+    function action(type) {
+        if (!gameActive) return;
+
+        if (type === 'up') {
+            if (wElapsed <= 7) {
+                score += 3; 
+            } else {
+                score += 2; 
+            }
+        } 
+
+        index++;
+        showWord();
+    }
+
+    function endGame() {
+        gameActive = false;
+        clearInterval(tTimer);
+        clearInterval(wTimer);
+
+        document.getElementById('s-game').classList.remove('active');
+        document.getElementById('s-end').classList.add('active');
+        document.getElementById('total-score').innerText = score;
+    }
+</script>
+
+</body>
+</html>
